@@ -46,6 +46,7 @@ NimBLEScan* scanner = nullptr;
 NimBLEClient* client = nullptr;
 NimBLEAddress discoveredAddress;
 bool hasDiscoveredAddress = false;
+volatile bool scanFinished = false;
 QueueHandle_t packetQueue = nullptr;
 Preferences preferences;
 uint64_t nextSequenceValue = 0;
@@ -156,6 +157,10 @@ class ThermometerScanner final : public NimBLEScanCallbacks {
                       discoveredAddress.toString().c_str());
         NimBLEDevice::getScan()->stop();
     }
+
+    void onScanEnd(const NimBLEScanResults&, int) override {
+        scanFinished = true;
+    }
 };
 
 ThermometerScanner thermometerScanner;
@@ -202,8 +207,24 @@ bool connectToThermometer(const NimBLEAddress& address) {
 
 void scanAndConnect() {
     hasDiscoveredAddress = false;
+    scanFinished = false;
     Serial.println("Scanning for thermometer...");
-    scanner->start(5, false);
+    if (!scanner->start(5000, false)) {
+        Serial.println("Could not start BLE scan; retrying shortly");
+        delay(3000);
+        return;
+    }
+
+    const uint32_t scanStartedAt = millis();
+    while (!scanFinished && millis() - scanStartedAt < 6000) {
+        delay(10);
+    }
+    if (!scanFinished) {
+        scanner->stop();
+        Serial.println("BLE scan did not complete; retrying shortly");
+        delay(3000);
+        return;
+    }
 
     if (!hasDiscoveredAddress) {
         Serial.println("No matching thermometer found; retrying shortly");
