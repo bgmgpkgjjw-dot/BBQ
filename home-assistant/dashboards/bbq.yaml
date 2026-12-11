@@ -1,0 +1,29 @@
+views:
+  - title: BBQ
+    path: bbq
+    icon: mdi:grill
+    cards:
+      - type: markdown
+        content: >-
+          Live temperatures from the Hermanos BBQ ESP32/Pi bridge. History is
+          recorded by Home Assistant.
+      - type: grid
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: sensor.tuin_hermanos_bbq_pi_bridge_dome
+            name: Dome
+            vertical: true
+          - type: tile
+            entity: sensor.tuin_hermanos_bbq_pi_bridge_meat
+            name: Meat
+            vertical: true
+      - type: history-graph
+        title: Temperature history (24 hours)
+        hours_to_show: 24
+        entities:
+          - entity: sensor.tuin_hermanos_bbq_pi_bridge_dome
+            name: Dome
+          - entity: sensor.tuin_hermanos_bbq_pi_bridge_meat
+            name: Meat

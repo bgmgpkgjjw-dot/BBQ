@@ -30,6 +30,14 @@ existing app and back up its data.
    unavailable; the Pi feed clears stale readings after 10 seconds. Home
    Assistant records sensor history according to its recorder settings.
 
+## Native dashboard
+
+This repository includes a Lovelace dashboard configuration at
+[`dashboards/bbq.yaml`](dashboards/bbq.yaml). In Home Assistant, create a
+dashboard from **Settings > Dashboards**, open its **Raw configuration editor**,
+and paste the file contents. The starter view shows the current Dome and Meat
+readings plus their 24-hour history; it uses the entity IDs from this setup.
+
 The integration authenticates with an HTTP Bearer header and verifies the
 server's TLS certificate against the configured SHA-256 fingerprint. The token
 is not included in the WebSocket URL. If the Pi certificate is renewed, remove
