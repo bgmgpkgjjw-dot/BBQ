@@ -10,6 +10,11 @@ if [[ $EUID -ne 0 ]]; then
     exit 1
 fi
 
+GRILL_SERVER_WAS_ACTIVE=false
+if systemctl is-active --quiet grill-server; then
+    GRILL_SERVER_WAS_ACTIVE=true
+fi
+
 INSTALL_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SERVICE_USER="${BBQ_USER:-${SUDO_USER:-}}"
 if [[ -z "$SERVICE_USER" || "$SERVICE_USER" == "root" ]]; then
@@ -48,6 +53,14 @@ else
     } > "$ENV_FILE"
     umask 022
 fi
+ESP32_TOKEN_ADDED=false
+if ! grep -q '^BBQ_ESP32_TOKEN=.' "$ENV_FILE"; then
+    echo "    Generating an ESP32 ingest token."
+    printf 'BBQ_ESP32_TOKEN=%s\n' \
+        "$(head -c 32 /dev/urandom | base64 | tr -d '/+=\n')" >> "$ENV_FILE"
+    ESP32_TOKEN_ADDED=true
+fi
+chmod 600 "$ENV_FILE"
 
 echo "==> Installing systemd units"
 for unit in bbq-storage bbq-web grill-server btgateway; do
@@ -58,6 +71,9 @@ for unit in bbq-storage bbq-web grill-server btgateway; do
 done
 systemctl daemon-reload
 systemctl enable --now btgateway grill-server bbq-storage bbq-web
+if [[ "$ESP32_TOKEN_ADDED" == true && "$GRILL_SERVER_WAS_ACTIVE" == true ]]; then
+    systemctl restart grill-server
+fi
 
 TOKEN="$(grep '^BBQ_API_TOKEN=' "$ENV_FILE" | cut -d= -f2-)"
 SCHEME=http

@@ -35,6 +35,41 @@ iOS requires HTTPS for service workers and notifications. Add `BBQ_TLS_CERT` and
 sudo systemctl restart bbq-web grill-server bbq-storage
 ```
 
+## ESP32 bridge ingest (prototype)
+
+The grill server accepts ESP32 readings at `POST /api/esp32/readings` only over
+HTTPS. It uses a dedicated `BBQ_ESP32_TOKEN`; the installer creates one in
+`/etc/bbq/bbq.env`. The token is separate from the PWA token. Keep it secret,
+and configure a TLS certificate before enabling the bridge. The ESP32 firmware
+must validate that certificate; do not disable certificate verification.
+
+Requests use a bearer token and JSON body with a stable device ID and strictly
+increasing sequence number:
+
+```json
+{
+  "deviceId": "esp32-bridge-1",
+  "sequence": 1,
+  "readings": {
+    "dome": 220,
+    "probe1": 165,
+    "probe2": null
+  }
+}
+```
+
+Send `Authorization: Bearer <BBQ_ESP32_TOKEN>` and
+`Content-Type: application/json` headers.
+
+Temperatures are raw tenths of a degree Celsius; `null` means disconnected.
+Omit a field when there is no new sample. The current storage schema accepts
+`dome`, `probe1`, and `probe2`; unsupported probe fields are rejected. The
+Pi stores the last sequence per device, acknowledges an exact retry without
+recording it twice, and rejects older requests. The device must keep its
+sequence increasing across restarts.
+Stop the Pi Bluetooth gateway before connecting the ESP32 to the thermometer,
+which accepts one BLE client at a time.
+
 ## AI features
 
 Set your own `OPENROUTER_API_KEY` in `/etc/bbq/bbq.env` to enable AI recipe suggestions.

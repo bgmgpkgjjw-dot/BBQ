@@ -5,9 +5,12 @@ const fs = require("fs");
 const path = require("path");
 const http = require("http");
 const https = require("https");
+const { createEsp32IngestHandler } = require("./esp32-ingest");
+const { createEsp32ReadingWriter } = require("./esp32-store");
 
 const port = Number(process.env.BBQ_GRILL_PORT || 8080);
 const apiToken = process.env.BBQ_API_TOKEN || null;
+const esp32Token = process.env.BBQ_ESP32_TOKEN || null;
 const dataDirectory = process.env.BBQ_DATA_DIR || path.join(require("os").homedir(), "bbq-data");
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // keep 30 days of raw readings
 
@@ -31,11 +34,17 @@ db.exec(`
         probe2 INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_temperature_log_timestamp ON temperature_log (timestamp);
+    CREATE TABLE IF NOT EXISTS esp32_ingest_state (
+        device_id TEXT PRIMARY KEY,
+        last_sequence INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+    );
 `);
 const insertReading = db.prepare(
     "INSERT INTO temperature_log (timestamp, dome, probe1, probe2) VALUES (?, ?, ?, ?)"
 );
 const pruneOldReadings = db.prepare("DELETE FROM temperature_log WHERE timestamp < ?");
+const writeEsp32Reading = createEsp32ReadingWriter(db, insertReading);
 
 function recordReading(data) {
     try {
@@ -60,9 +69,6 @@ function prune() {
 prune();
 setInterval(prune, 24 * 60 * 60 * 1000);
 
-const httpServer = (tlsOptions ? https : http).createServer(tlsOptions || {});
-httpServer.listen(port, "0.0.0.0");
-const wss = new WebSocketServer({ server: httpServer });
 // Placeholder until real data arrives from btgateway; null explicitly signals "no reading yet"
 // so the client clears any stale display instead of showing a fake/frozen temperature.
 let latestData = {
@@ -74,6 +80,43 @@ let lastReceivedAt = 0;
 const READING_STALE_MS = 10000;
 
 console.log(`Grill server starting on port ${port}${apiToken ? " (token required)" : " (no token configured)"}`);
+console.log(
+    esp32Token && tlsOptions
+        ? "ESP32 HTTPS ingest enabled"
+        : "ESP32 ingest disabled (requires BBQ_ESP32_TOKEN and TLS)"
+);
+
+const esp32IngestHandler = createEsp32IngestHandler({
+    token: esp32Token,
+    tlsEnabled: Boolean(tlsOptions),
+    onReading({ deviceId, sequence, readings }) {
+        const nextData = { ...latestData, ...readings };
+        const receivedAt = Date.now();
+        const accepted = writeEsp32Reading(
+            deviceId,
+            sequence,
+            receivedAt,
+            nextData
+        );
+        if (accepted === "duplicate") {
+            return "duplicate";
+        }
+        if (!accepted) {
+            return false;
+        }
+
+        latestData = nextData;
+        lastReceivedAt = receivedAt;
+        console.log(`Accepted ESP32 reading from ${deviceId}`);
+        return true;
+    }
+});
+
+const httpServer = tlsOptions
+    ? https.createServer(tlsOptions, esp32IngestHandler)
+    : http.createServer(esp32IngestHandler);
+httpServer.listen(port, "0.0.0.0");
+const wss = new WebSocketServer({ server: httpServer });
 
 // Subscribe to btgateway
 let btgw = null;
