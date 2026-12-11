@@ -155,7 +155,6 @@ class ThermometerScanner final : public NimBLEScanCallbacks {
         Serial.printf("Found thermometer candidate %s (%s)\n",
                       name.empty() ? "(unnamed)" : name.c_str(),
                       discoveredAddress.toString().c_str());
-        NimBLEDevice::getScan()->stop();
     }
 
     void onScanEnd(const NimBLEScanResults&, int) override {
