@@ -41,6 +41,10 @@ in NVS so a reboot does not reuse an accepted sequence. Probe slots 4–6 are
 decoded and printed but are not yet sent because the Pi storage schema
 currently accepts only three slots.
 
+It also sends an authenticated HTTPS heartbeat every 10 seconds, including
+while scanning or waiting to connect. The Pi uses this to give the ESP32
+priority and coordinate automatic handoff with its Bluetooth gateway.
+
 Build with PlatformIO:
 
 ```sh

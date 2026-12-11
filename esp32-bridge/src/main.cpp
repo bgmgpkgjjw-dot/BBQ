@@ -34,6 +34,9 @@ constexpr UBaseType_t kPacketQueueLength = 8;
 constexpr uint64_t kSequenceBlockSize = 1024;
 constexpr uint64_t kMaximumSafeSequence = 9007199254740991ULL;
 constexpr uint32_t kWifiRetryIntervalMs = 10000;
+constexpr uint32_t kHeartbeatIntervalMs = 10000;
+constexpr char kReadingsPath[] = "/api/esp32/readings";
+constexpr char kHeartbeatPath[] = "/api/esp32/heartbeat";
 
 struct PendingPacket {
     size_t packetLength;
@@ -52,8 +55,10 @@ Preferences preferences;
 uint64_t nextSequenceValue = 0;
 uint64_t reservedSequenceEnd = 0;
 uint32_t lastWifiAttempt = 0;
+uint32_t lastHeartbeatAttempt = 0;
 bool forwardingEnabled = false;
 bool wifiWasConnected = false;
+bool heartbeatAccepted = false;
 std::string deviceId;
 
 bool hasForwardingConfig() {
@@ -315,7 +320,7 @@ void printPacket(const PendingPacket& pending) {
     }
 }
 
-bool postPayload(const String& body, uint64_t sequence) {
+bool postJson(const String& url, const String& body) {
     for (unsigned attempt = 1; attempt <= 3; ++attempt) {
         if (WiFi.status() != WL_CONNECTED) {
             Serial.println("Wi-Fi disconnected; reading remains queued");
@@ -327,19 +332,19 @@ bool postPayload(const String& body, uint64_t sequence) {
 
         HTTPClient request;
         request.setTimeout(5000);
-        if (!request.begin(secureClient, BBQ_SERVER_URL)) {
+        if (!request.begin(secureClient, url)) {
             Serial.println("Could not initialize HTTPS request");
             return false;
         }
         request.addHeader("Authorization", String("Bearer ") + BBQ_DEVICE_TOKEN);
         request.addHeader("Content-Type", "application/json");
         const int statusCode = request.POST(body);
+        const String error = statusCode < 0
+            ? HTTPClient::errorToString(statusCode)
+            : String();
         request.end();
 
         if (statusCode == 202 || statusCode == 200) {
-            Serial.printf("Pi accepted sequence %llu (HTTP %d)\n",
-                          static_cast<unsigned long long>(sequence),
-                          statusCode);
             return true;
         }
         if (statusCode == 409) {
@@ -351,14 +356,61 @@ bool postPayload(const String& body, uint64_t sequence) {
             return false;
         }
 
-        Serial.printf("HTTPS send attempt %u failed (HTTP %d)\n",
-                      attempt, statusCode);
+        if (statusCode < 0) {
+            Serial.printf("HTTPS send attempt %u failed: %s (%d)\n",
+                          attempt, error.c_str(), statusCode);
+        } else {
+            Serial.printf("HTTPS send attempt %u failed (HTTP %d)\n",
+                          attempt, statusCode);
+        }
         if (attempt < 3) {
             delay(500 * attempt);
         }
     }
 
     return false;
+}
+
+bool postPayload(const String& body, uint64_t sequence) {
+    if (!postJson(BBQ_SERVER_URL, body)) {
+        return false;
+    }
+
+    Serial.printf("Pi accepted sequence %llu\n",
+                  static_cast<unsigned long long>(sequence));
+    return true;
+}
+
+String getHeartbeatUrl() {
+    String url = BBQ_SERVER_URL;
+    if (!url.endsWith(kReadingsPath)) {
+        return "";
+    }
+    url.remove(url.length() - std::strlen(kReadingsPath));
+    url += kHeartbeatPath;
+    return url;
+}
+
+void sendHeartbeatIfDue() {
+    if (!forwardingEnabled || WiFi.status() != WL_CONNECTED ||
+        millis() - lastHeartbeatAttempt < kHeartbeatIntervalMs) {
+        return;
+    }
+    lastHeartbeatAttempt = millis();
+
+    const String url = getHeartbeatUrl();
+    if (url.isEmpty()) {
+        Serial.println("Cannot derive heartbeat endpoint from BBQ_SERVER_URL");
+        return;
+    }
+
+    String body = "{\"deviceId\":\"";
+    body += deviceId.c_str();
+    body += "\"}";
+    if (postJson(url, body) && !heartbeatAccepted) {
+        heartbeatAccepted = true;
+        Serial.println("Pi accepted ESP32 priority heartbeat");
+    }
 }
 
 void processQueuedPacket() {
@@ -448,6 +500,7 @@ void setup() {
 void loop() {
     maintainWifi();
     processQueuedPacket();
+    sendHeartbeatIfDue();
 
     if (client != nullptr && !client->isConnected()) {
         NimBLEDevice::deleteClient(client);

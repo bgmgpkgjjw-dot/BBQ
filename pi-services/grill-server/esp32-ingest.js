@@ -1,6 +1,7 @@
 const { timingSafeEqual } = require("node:crypto");
 
-const ENDPOINT = "/api/esp32/readings";
+const READING_ENDPOINT = "/api/esp32/readings";
+const HEARTBEAT_ENDPOINT = "/api/esp32/heartbeat";
 const MAX_BODY_BYTES = 2048;
 const READING_KEYS = new Set(["dome", "probe1", "probe2"]);
 
@@ -108,15 +109,32 @@ function validatePayload(payload) {
     };
 }
 
+function validateHeartbeat(payload) {
+    if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+        Object.keys(payload).length !== 1 ||
+        !Object.hasOwn(payload, "deviceId")) {
+        throw new RequestError(400, "Expected only deviceId");
+    }
+
+    if (typeof payload.deviceId !== "string" ||
+        !/^[A-Za-z0-9._-]{1,64}$/.test(payload.deviceId)) {
+        throw new RequestError(400, "Invalid deviceId");
+    }
+
+    return payload.deviceId;
+}
+
 function createEsp32IngestHandler({
     token,
     tlsEnabled,
     onReading,
+    onHeartbeat = () => {},
     logger = console
 }) {
     return async function handleEsp32Request(request, response) {
         const pathname = String(request.url || "").split("?", 1)[0];
-        if (pathname !== ENDPOINT) {
+        const isHeartbeat = pathname === HEARTBEAT_ENDPOINT;
+        if (pathname !== READING_ENDPOINT && !isHeartbeat) {
             request.resume();
             sendJson(response, 404, { error: "Not found" });
             return;
@@ -161,7 +179,15 @@ function createEsp32IngestHandler({
         }
 
         try {
-            const payload = validatePayload(await readJsonBody(request));
+            const body = await readJsonBody(request);
+            if (isHeartbeat) {
+                const deviceId = validateHeartbeat(body);
+                onHeartbeat(deviceId);
+                sendJson(response, 202, { status: "heartbeat accepted" });
+                return;
+            }
+
+            const payload = validatePayload(body);
             const result = onReading(payload);
             if (result === false) {
                 sendJson(response, 409, { error: "Sequence is older than the last accepted reading" });

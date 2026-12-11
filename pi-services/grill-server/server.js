@@ -13,6 +13,9 @@ const apiToken = process.env.BBQ_API_TOKEN || null;
 const esp32Token = process.env.BBQ_ESP32_TOKEN || null;
 const dataDirectory = process.env.BBQ_DATA_DIR || path.join(require("os").homedir(), "bbq-data");
 const RETENTION_MS = 30 * 24 * 60 * 60 * 1000; // keep 30 days of raw readings
+const ESP32_HEARTBEAT_STALE_MS = 30_000;
+const ESP32_STARTUP_GRACE_MS = 30_000;
+const serverStartedAt = Date.now();
 
 // iOS Safari requires HTTPS (wss) for a page loaded over https to open a socket at all.
 const tlsCertPath = process.env.BBQ_TLS_CERT || null;
@@ -78,6 +81,60 @@ let latestData = {
 };
 let lastReceivedAt = 0;
 const READING_STALE_MS = 10000;
+let btgw = null;
+let lastEsp32HeartbeatAt = 0;
+let esp32PriorityActive = false;
+let lastGatewayPriorityCommand = null;
+
+function setGatewayEsp32Priority(active) {
+    if (!btgw || btgw.readyState !== WebSocket.OPEN ||
+        lastGatewayPriorityCommand === active) {
+        return;
+    }
+
+    btgw.send(JSON.stringify({
+        type: "esp32-priority",
+        active
+    }), error => {
+        if (error) {
+            console.error("Unable to notify btgateway of ESP32 priority", error);
+            lastGatewayPriorityCommand = null;
+        }
+    });
+    lastGatewayPriorityCommand = active;
+}
+
+function recordEsp32Heartbeat(deviceId) {
+    lastEsp32HeartbeatAt = Date.now();
+    if (!esp32PriorityActive) {
+        esp32PriorityActive = true;
+        console.log(`ESP32 ${deviceId} active; Pi Bluetooth gateway yielding`);
+    }
+    setGatewayEsp32Priority(true);
+}
+
+function updateEsp32GatewayPriority() {
+    const now = Date.now();
+    const isActive = lastEsp32HeartbeatAt > 0 &&
+        now - lastEsp32HeartbeatAt < ESP32_HEARTBEAT_STALE_MS;
+
+    if (isActive) {
+        if (!esp32PriorityActive) {
+            esp32PriorityActive = true;
+            console.log("ESP32 heartbeat resumed; Pi Bluetooth gateway yielding");
+        }
+        setGatewayEsp32Priority(true);
+        return;
+    }
+
+    if (esp32PriorityActive) {
+        esp32PriorityActive = false;
+        console.log("ESP32 heartbeat stale; Pi Bluetooth gateway may take over");
+    }
+    if (now - serverStartedAt >= ESP32_STARTUP_GRACE_MS) {
+        setGatewayEsp32Priority(false);
+    }
+}
 
 console.log(`Grill server starting on port ${port}${apiToken ? " (token required)" : " (no token configured)"}`);
 console.log(
@@ -89,7 +146,11 @@ console.log(
 const esp32IngestHandler = createEsp32IngestHandler({
     token: esp32Token,
     tlsEnabled: Boolean(tlsOptions),
+    onHeartbeat(deviceId) {
+        recordEsp32Heartbeat(deviceId);
+    },
     onReading({ deviceId, sequence, readings }) {
+        recordEsp32Heartbeat(deviceId);
         const nextData = { ...latestData, ...readings };
         const receivedAt = Date.now();
         const accepted = writeEsp32Reading(
@@ -111,6 +172,7 @@ const esp32IngestHandler = createEsp32IngestHandler({
         return true;
     }
 });
+setInterval(updateEsp32GatewayPriority, 1000);
 
 const httpServer = tlsOptions
     ? https.createServer(tlsOptions, esp32IngestHandler)
@@ -119,13 +181,14 @@ httpServer.listen(port, "0.0.0.0");
 const wss = new WebSocketServer({ server: httpServer });
 
 // Subscribe to btgateway
-let btgw = null;
 function connectToBtgateway() {
     console.log("Connecting to btgateway on :8765...");
     btgw = new WebSocket("ws://localhost:8765");
 
     btgw.onopen = () => {
         console.log("Connected to btgateway");
+        lastGatewayPriorityCommand = null;
+        updateEsp32GatewayPriority();
     };
 
     btgw.onmessage = (event) => {

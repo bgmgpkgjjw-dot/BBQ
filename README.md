@@ -67,8 +67,13 @@ Omit a field when there is no new sample. The current storage schema accepts
 Pi stores the last sequence per device, acknowledges an exact retry without
 recording it twice, and rejects older requests. The device must keep its
 sequence increasing across restarts.
-Stop the Pi Bluetooth gateway before connecting the ESP32 to the thermometer,
-which accepts one BLE client at a time.
+
+The ESP32 also sends an authenticated heartbeat every 10 seconds. The Pi gives
+the ESP32 first priority: the Bluetooth gateway waits 30 seconds at startup,
+yields when ESP32 heartbeats arrive, and resumes BLE scanning after 30 seconds
+without a heartbeat. When the ESP32 returns, the gateway releases the
+thermometer so the ESP32 can reconnect. The gateway must be running for this
+automatic fallback; the installer enables it separately from `grill-server`.
 
 ## AI features
 

@@ -57,6 +57,7 @@ async function callHandler(options, requestOptions) {
         token,
         tlsEnabled: true,
         onReading: () => true,
+        onHeartbeat() {},
         logger: { error() {} },
         ...options
     });
@@ -71,6 +72,38 @@ test("accepts authenticated HTTPS readings and passes normalized values", async 
             received = reading;
             return true;
         }
+    });
+
+    test("accepts authenticated HTTPS heartbeats for a valid device", async () => {
+        let receivedDeviceId;
+        const response = await callHandler({
+            onHeartbeat(deviceId) {
+                receivedDeviceId = deviceId;
+            }
+        }, {
+            url: "/api/esp32/heartbeat",
+            body: { deviceId: "esp32-test" }
+        });
+
+        assert.equal(response.statusCode, 202);
+        assert.deepEqual(JSON.parse(response.body), {
+            status: "heartbeat accepted"
+        });
+        assert.equal(receivedDeviceId, "esp32-test");
+    });
+
+    test("rejects malformed or extra heartbeat fields", async () => {
+        const missingDeviceId = await callHandler({}, {
+            url: "/api/esp32/heartbeat",
+            body: {}
+        });
+        assert.equal(missingDeviceId.statusCode, 400);
+
+        const extraFields = await callHandler({}, {
+            url: "/api/esp32/heartbeat",
+            body: { deviceId: "esp32-test", sequence: 1 }
+        });
+        assert.equal(extraFields.statusCode, 400);
     });
 
     assert.equal(response.statusCode, 202);
