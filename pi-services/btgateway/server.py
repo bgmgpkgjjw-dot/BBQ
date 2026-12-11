@@ -10,6 +10,7 @@ DEVICE_ADDRESS = os.environ.get("BBQ_BLE_ADDRESS", "").strip() or None
 SERVICE_UUID = "0000ffb0-0000-1000-8000-00805f9b34fb"
 CHAR_UUID = "0000ffb2-0000-1000-8000-00805f9b34fb"
 SCAN_SECONDS = 10
+ESP32_STARTUP_GRACE_SECONDS = 30
 
 # Bound to localhost only: this feed carries no auth token, so it must
 # never be reachable from the network, only from grill-server on this Pi.
@@ -17,13 +18,40 @@ BIND_HOST = "127.0.0.1"
 BIND_PORT = 8765
 
 clients = set()
+esp32_priority_active = False
+gateway_can_scan = asyncio.Event()
+gateway_can_scan.set()
 
 async def websocket_handler(websocket):
+    global esp32_priority_active
     clients.add(websocket)
     print(f"Web client connected ({len(clients)} total)")
 
     try:
-        await websocket.wait_closed()
+        async for message in websocket:
+            try:
+                command = json.loads(message)
+            except json.JSONDecodeError as error:
+                print(f"Invalid gateway control message: {error}")
+                continue
+
+            if not isinstance(command, dict) or command.get("type") != "esp32-priority":
+                continue
+
+            active = command.get("active")
+            if not isinstance(active, bool):
+                print("Invalid ESP32 priority command")
+                continue
+            if active == esp32_priority_active:
+                continue
+
+            esp32_priority_active = active
+            if active:
+                gateway_can_scan.clear()
+                print("ESP32 is active; Pi BLE gateway yielding")
+            else:
+                gateway_can_scan.set()
+                print("ESP32 is inactive; Pi BLE gateway may connect")
     finally:
         clients.remove(websocket)
         print(f"Web client disconnected ({len(clients)} total)")
@@ -110,17 +138,32 @@ async def find_device_address():
     return None
 
 async def bluetooth_task():
+    print(
+        f"Waiting {ESP32_STARTUP_GRACE_SECONDS}s for ESP32 before Pi BLE fallback..."
+    )
+    await asyncio.sleep(ESP32_STARTUP_GRACE_SECONDS)
+
     while True:
+        await gateway_can_scan.wait()
         try:
             address = await find_device_address()
+            if esp32_priority_active:
+                continue
             if not address:
                 print("No thermometer found; is it on and not connected to another app?")
                 await asyncio.sleep(5)
                 continue
 
+            if esp32_priority_active:
+                continue
+
             print(f"Connecting to BLE device {address}...")
 
             async with BleakClient(address) as client:
+                if esp32_priority_active:
+                    print("ESP32 became active; closing Pi BLE connection")
+                    continue
+
                 print("BLE connected")
 
                 await client.start_notify(
@@ -128,14 +171,18 @@ async def bluetooth_task():
                     notification_handler
                 )
 
-                while client.is_connected:
+                while client.is_connected and not esp32_priority_active:
                     await asyncio.sleep(1)
+
+                if esp32_priority_active:
+                    print("ESP32 became active; releasing thermometer")
 
         except Exception as e:
             print("BLE error:", e)
 
-        print("Retrying in 5 seconds...")
-        await asyncio.sleep(5)
+        if not esp32_priority_active:
+            print("Retrying in 5 seconds...")
+            await asyncio.sleep(5)
 
 async def main():
     print(f"Starting WebSocket server on {BIND_HOST}:{BIND_PORT}")
