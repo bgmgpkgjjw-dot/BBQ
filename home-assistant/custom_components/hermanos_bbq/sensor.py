@@ -10,13 +10,13 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN, PROBE_NAMES
-from .coordinator import Thermometer
+from .coordinator import PiGrillServer, Thermometer
 
 
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities: AddEntitiesCallback
 ) -> None:
-    thermometer: Thermometer = entry.runtime_data
+    thermometer: Thermometer | PiGrillServer = entry.runtime_data
     async_add_entities(
         BBQTemperatureSensor(thermometer, index, name)
         for index, name in enumerate(PROBE_NAMES)
@@ -31,15 +31,22 @@ class BBQTemperatureSensor(SensorEntity):
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
 
-    def __init__(self, thermometer: Thermometer, index: int, name: str) -> None:
+    def __init__(
+        self, thermometer: Thermometer | PiGrillServer, index: int, name: str
+    ) -> None:
         self._thermometer = thermometer
         self._index = index
         self._attr_name = name
-        self._attr_unique_id = f"{thermometer.address}_{index + 1}"
+        self._attr_unique_id = f"{thermometer.identity}_{index + 1}"
+        connections = (
+            {(CONNECTION_BLUETOOTH, thermometer.bluetooth_address)}
+            if thermometer.bluetooth_address
+            else set()
+        )
         self._attr_device_info = DeviceInfo(
-            identifiers={(DOMAIN, thermometer.address)},
-            connections={(CONNECTION_BLUETOOTH, thermometer.address)},
-            name="Hermanos BBQ thermometer",
+            identifiers={(DOMAIN, thermometer.identity)},
+            connections=connections,
+            name=thermometer.device_name,
         )
 
     @property

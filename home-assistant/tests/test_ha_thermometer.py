@@ -2,6 +2,7 @@
 
 import asyncio
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import types
@@ -46,9 +47,21 @@ def setUpModule():
     config_entries = types.ModuleType("homeassistant.config_entries")
     config_entries.ConfigEntry = object
     helpers = types.ModuleType("homeassistant.helpers")
+    aiohttp_client = types.ModuleType("homeassistant.helpers.aiohttp_client")
+    aiohttp_client.async_get_clientsession = lambda hass: None
     dispatcher = types.ModuleType("homeassistant.helpers.dispatcher")
     dispatcher.async_dispatcher_send = lambda *args: None
+    aiohttp = types.ModuleType("aiohttp")
+    aiohttp.ClientError = type("ClientError", (Exception,), {})
+    aiohttp.WSMsgType = types.SimpleNamespace(TEXT=1, ERROR=2)
+
+    class FakeFingerprint:
+        def __init__(self, value):
+            self.value = value
+
+    aiohttp.Fingerprint = FakeFingerprint
     with patch.dict(sys.modules, {
+        "aiohttp": aiohttp,
         "bleak": bleak,
         "bleak.exc": bleak_exc,
         "homeassistant": homeassistant,
@@ -56,6 +69,7 @@ def setUpModule():
         "homeassistant.config_entries": config_entries,
         "homeassistant.core": core,
         "homeassistant.helpers": helpers,
+        "homeassistant.helpers.aiohttp_client": aiohttp_client,
         "homeassistant.helpers.dispatcher": dispatcher,
     }):
         coordinator = load_module("coordinator")
@@ -75,6 +89,20 @@ class PacketTests(unittest.TestCase):
     def test_short_packet_is_rejected(self):
         with self.assertRaises(ValueError):
             readings.decode_packet(b"\x00" * 13)
+
+    def test_server_readings_are_normalized_and_omissions_are_ignored(self):
+        decoded = readings.decode_server_readings({
+            "dome": 217,
+            "probe1": 194,
+            "probe2": None,
+        })
+        self.assertEqual(decoded, {0: 21.7, 1: 19.4, 2: None})
+
+    def test_invalid_server_readings_are_rejected(self):
+        with self.assertRaises(ValueError):
+            readings.decode_server_readings({"dome": True})
+        with self.assertRaises(ValueError):
+            readings.decode_server_readings([])
 
 
 class ConnectionTests(unittest.IsolatedAsyncioTestCase):
@@ -132,6 +160,44 @@ class ConnectionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(thermometer.values[:2], [110.0, None])
             thermometer._clear()
             self.assertEqual(thermometer.values, [None] * 6)
+
+
+class PiGrillServerTests(unittest.TestCase):
+    def test_websocket_messages_update_values_and_clear_disconnected_probes(self):
+        server = coordinator.PiGrillServer(
+            object(),
+            "192.168.68.127",
+            8080,
+            "secret-token",
+            "ab" * 32,
+            "signal",
+        )
+        sent = []
+        with patch.object(
+            coordinator, "async_dispatcher_send", side_effect=lambda *args: sent.append(args)
+        ):
+            server._apply_message(json.dumps({"dome": 217, "probe1": 194}))
+            self.assertEqual(server.values[:3], [21.7, 19.4, None])
+
+            server._apply_message(json.dumps({"dome": None}))
+            self.assertEqual(server.values[:3], [None, 19.4, None])
+
+            server._clear()
+            self.assertEqual(server.values, [None] * 6)
+
+        self.assertEqual(len(sent), 3)
+        self.assertEqual(server._headers, {"Authorization": "Bearer secret-token"})
+        self.assertEqual(server._ssl.value, bytes.fromhex("ab" * 32))
+
+    def test_invalid_websocket_message_does_not_change_values(self):
+        server = coordinator.PiGrillServer(
+            object(), "pi.local", 8080, "secret-token", "cd" * 32, "signal"
+        )
+        server.values[0] = 21.7
+        with patch.object(coordinator, "async_dispatcher_send") as send:
+            server._apply_message('{"dome": 0}')
+        self.assertEqual(server.values[0], 21.7)
+        send.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -75,6 +75,13 @@ without a heartbeat. When the ESP32 returns, the gateway releases the
 thermometer so the ESP32 can reconnect. The gateway must be running for this
 automatic fallback; the installer enables it separately from `grill-server`.
 
+## Home Assistant
+
+The Home Assistant custom integration receives live readings from the Pi
+server over authenticated WSS, preserving ESP32/Pi Bluetooth failover. See
+[home-assistant/README.md](home-assistant/README.md) for installation and
+certificate-fingerprint setup.
+
 ## AI features
 
 Set your own `OPENROUTER_API_KEY` in `/etc/bbq/bbq.env` to enable AI recipe suggestions.

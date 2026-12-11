@@ -2,15 +2,20 @@
   "config": {
     "step": {
       "user": {
-        "title": "Connect a BBQ thermometer",
-        "description": "Enter the thermometer's Bluetooth MAC address. Stop the old BBQ Bluetooth gateway before connecting.",
+        "title": "Connect to the BBQ Pi server",
+        "description": "Enter the Pi server address, its BBQ API token, and the server certificate's SHA-256 fingerprint.",
         "data": {
-          "address": "Bluetooth MAC address"
+          "server_host": "Pi server host",
+          "server_port": "Pi server port",
+          "api_token": "BBQ API token",
+          "certificate_fingerprint": "TLS certificate SHA-256 fingerprint"
         }
       }
     },
     "error": {
-      "invalid_address": "Enter a Bluetooth MAC address, for example AA:BB:CC:DD:EE:FF."
+      "invalid_host": "Enter an IP address or hostname without a scheme or path.",
+      "invalid_token": "Enter the BBQ API token.",
+      "invalid_fingerprint": "Enter the certificate's 64-character SHA-256 fingerprint."
     },
     "abort": {
       "already_configured": "This thermometer is already configured."

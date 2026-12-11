@@ -7,6 +7,7 @@ const http = require("http");
 const https = require("https");
 const { createEsp32IngestHandler } = require("./esp32-ingest");
 const { createEsp32ReadingWriter } = require("./esp32-store");
+const { isWebSocketAuthorized } = require("./websocket-auth");
 
 const port = Number(process.env.BBQ_GRILL_PORT || 8080);
 const apiToken = process.env.BBQ_API_TOKEN || null;
@@ -241,14 +242,10 @@ setInterval(() => {
 }, 1000);
 
 wss.on("connection", (ws, request) => {
-    if (apiToken) {
-        const requestUrl = new URL(request.url, "http://localhost");
-        const providedToken = requestUrl.searchParams.get("token");
-        if (providedToken !== apiToken) {
-            console.warn("PWA client rejected: invalid or missing token");
-            ws.close(4001, "Unauthorized");
-            return;
-        }
+    if (!isWebSocketAuthorized(request, apiToken)) {
+        console.warn("WebSocket client rejected: invalid or missing token");
+        ws.close(4001, "Unauthorized");
+        return;
     }
 
     console.log("PWA client connected");

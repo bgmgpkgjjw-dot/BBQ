@@ -1,35 +1,47 @@
-# Hermanos BBQ for Home Assistant (early preview)
+# Hermanos BBQ for Home Assistant
 
 This is a separate Home Assistant custom integration. It does not depend on or
-modify the existing PWA, and Home Assistant runs it inside its own container.
-The current preview provides six native temperature sensors only. It does
-**not** yet replace cook tracking, recipes, alerts, AI, or migrate existing
-history and photos. Keep the existing app and back up its data.
+modify the existing PWA. It provides six native temperature sensors using the
+Pi grill-server's live WebSocket feed, so the ESP32 and Pi gateway can continue
+to arbitrate thermometer Bluetooth access. It does **not** replace cook
+tracking, recipes, alerts, AI, or migrate existing history and photos. Keep the
+existing app and back up its data.
 
 ## Installation
 
-1. Make sure Home Assistant's [Bluetooth integration](https://www.home-assistant.io/integrations/bluetooth/)
-   can see the Pi's adapter. Home Assistant Container needs host BlueZ and access
-   to D-Bus; see that page for the container capabilities and mount.
-2. Copy this project's `custom_components/hermanos_bbq` directory into
-   `<home-assistant-config>/custom_components/hermanos_bbq` and restart Home Assistant.
-3. Stop the old gateway with `sudo systemctl stop btgateway` on the Pi running
-   it. The thermometer accepts only one Bluetooth connection at a time.
-4. In **Settings > Devices & services > Add integration**, select **Hermanos BBQ**
-   and enter the thermometer's Bluetooth MAC address. The old Pi's
-   `/etc/bbq/bbq.env` may contain it as `BBQ_BLE_ADDRESS`; otherwise use the
-   host Bluetooth tools to find it while the thermometer is powered on.
-5. Add the new temperature entities to a dashboard. Disconnected probes are
-   unavailable; all readings become unavailable if the thermometer sends no
-   usable reading for 10 seconds. Home Assistant records subsequent sensor
-   history according to its recorder settings.
+1. Copy this project's `custom_components/hermanos_bbq` directory into
+   `<home-assistant-config>/custom_components/hermanos_bbq` and restart Home
+   Assistant.
+2. On the Pi, obtain the TLS certificate fingerprint used by `grill-server`:
 
-To return to the existing gateway, remove or disable the Home Assistant
-integration first, then run `sudo systemctl start btgateway`. This preview has
-not yet been verified in Home Assistant or on physical hardware.
+   ```sh
+   cert="$(sudo awk -F= '$1=="BBQ_TLS_CERT" {print substr($0,index($0,"=")+1); exit}' /etc/bbq/bbq.env)"
+   sudo openssl x509 -in "$cert" -noout -fingerprint -sha256
+   unset cert
+   ```
+
+3. In **Settings > Devices & services > Add integration**, select **Hermanos
+   BBQ** and enter:
+   - The Pi's LAN IP address or hostname and port `8080`.
+   - The `BBQ_API_TOKEN` value from `/etc/bbq/bbq.env` (not the ESP32 token).
+   - The certificate fingerprint printed above; copy only the value after `=`.
+     Colons are accepted.
+4. Add the six temperature entities to a dashboard. Disconnected probes are
+   unavailable; the Pi feed clears stale readings after 10 seconds. Home
+   Assistant records sensor history according to its recorder settings.
+
+The integration authenticates with an HTTP Bearer header and verifies the
+server's TLS certificate against the configured SHA-256 fingerprint. The token
+is not included in the WebSocket URL. If the Pi certificate is renewed, remove
+and re-add the integration with the new fingerprint.
+
+Keep `grill-server` and `btgateway` running on the Pi. If an older version of
+this integration is already configured to connect directly to the thermometer
+over Bluetooth, remove that entry before adding the Pi-server integration; the
+thermometer only supports one Bluetooth connection at a time.
 
 ## Tests
 
 From this directory, run `python -m unittest discover -s tests -v`. These tests
-mock the Home Assistant and Bluetooth interfaces; they are not an end-to-end
-Home Assistant or hardware test.
+cover protocol decoding and the Bluetooth lifecycle with mocks; they are not an
+end-to-end Home Assistant or hardware test.
